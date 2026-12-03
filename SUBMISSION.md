@@ -212,61 +212,62 @@ initial script or from your implementation.
 **T1. Auto-waiting.** Which checks (*actionability checks*) does Playwright run before executing
 a `click()`? Why does that make `waitForTimeout()` unnecessary?
 
-> Answer:
+> Answer: Before executing `click()`, Playwright automatically waits for the target element to be **attached** to the DOM, **visible**, **stable** (not animating or moving), **receive events** (not obscured by another element or overlay), and **enabled** (not `disabled`). Because Playwright continuously polls these conditions until the action timeout, fixed sleeps like `await page.waitForTimeout(2000)` in `initial-script.spec.ts` (lines 12, 16, 20) are unnecessary and only slow down tests or fail when network latency exceeds the arbitrary sleep window.
 
 **T2. Web-first assertions.** What is the difference between
 `expect(await locator.textContent()).toBe('1')` and `await expect(locator).toHaveText('1')`?
 Which one reduces flakiness, and why?
 
-> Answer:
+> Answer: `expect(await locator.textContent()).toBe('1')` (used in `initial-script.spec.ts:22–23`) resolves `textContent()` **once** at a single instant and immediately fails if the asynchronous `POST /carts/{id}` response has not yet updated `#lblCartCount`. In contrast, `await expect(productDetailPage.cartQuantityBadge).toHaveText('1')` is a **web-first auto-retrying assertion** that repeatedly queries the DOM until the badge text becomes `'1'` or the assertion timeout expires, eliminating race-condition flakiness.
 
 **T3. Locators.** Rank from most to least recommended and justify:
 `locator('.card').first()` · `getByRole('button', { name: 'Add to cart' })` ·
 `getByTestId('add-to-cart')` · `locator('//div[3]/button')`.
 When is it acceptable to use CSS or XPath?
 
-> Answer:
+> Answer: **1. `getByTestId('add-to-cart')` / `getByRole('button', { name: 'Add to cart' })`** (top tier: explicit testing contract `data-test` in Toolshop and user-facing ARIA role/accessible name resilient to DOM refactoring); **3. `locator('.card').first()`** (fragile styling class + positional `.first()`, which in `initial-script.spec.ts:14` selected out-of-stock `"Combination Pliers"`); **4. `locator('//div[3]/button')`** (worst: brittle structural XPath that breaks on any layout wrapper change). CSS or XPath is only acceptable as a documented fallback when an element has no `data-test`, role, label, or unique text—such as `locator('#order-confirmation')` in `CheckoutPage.ts:81`, accompanied by a `// locator:` justification comment.
 
 **T4. Strict mode.** What is a *strict mode violation* in Playwright? Explain why it happens when
 running the initial script and how you fixed it.
 
-> Answer:
+> Answer: In Playwright, *strict mode* throws an error whenever a locator used for an action or single-element assertion resolves to **more than one DOM element**, preventing tests from silently acting on the wrong node. In `initial-script.spec.ts:10`, `page.locator('button.btn-secondary').click()` fails with a strict mode violation because two buttons share `.btn-secondary`: the responsive Filters toggle (`[data-test="filters"]`) and the Search submit button (`[data-test="search-submit"]`). We fixed it in `HomePage.ts:15` by targeting `this.page.getByTestId('search-submit')`, which uniquely matches the Search button.
 
 **T5. Network vs. UI synchronization.** When would you use `page.waitForResponse()` and when a
 UI assertion (`toBeVisible`, `toHaveURL`, `toHaveCount`)? Give an example in Toolshop.
 
-> Answer:
+> Answer: UI assertions (`toBeVisible()`, `toHaveURL()`, `toBeEnabled()`) are the primary mechanism to verify observable state changes, whereas `page.waitForResponse()` is essential when a background API call mutates form or application state asynchronously without an obvious loading spinner. For example, in Toolshop v5.0 Checkout Step 3 (`CheckoutPage.ts:95`), filling `country`, `postal_code`, and `house_number` triggers an async `GET /postcode-lookup` request that overwrites `street`, `city`, and `state`; awaiting `waitForResponse` on `/postcode-lookup` before filling those fields prevents a race condition, after which we assert UI readiness with `await expect(checkoutPage.proceedStep3Button).toBeEnabled()`.
 
 **T6. Page Object Model.** What should a Page Object contain and what should it not contain (for
 example, assertions)? What concrete benefit does it give if the cart UI changes?
 
-> Answer:
+> Answer: A Page Object should contain the page's relative route (`pageUrl`), `Locator` getters (`get productUnitPrice(): Locator`), and reusable async interaction methods (`addToCart()`, `fillBillingAddress()`), but it **must not contain test assertions (`expect()`)** or hardcoded test data so that test specifications remain the single source of truth for what is verified. If the Toolshop cart UI changes (for example, renaming `data-test="product-price"` or restructuring the `/checkout` table), we only update the getter in `src/pages/CheckoutPage.ts` once instead of hunting through `TC01`, `TC02`, and future specs.
 
 **T7. Fixtures.** What advantage do Playwright *fixtures* have over `beforeEach`/`afterEach`?
 Describe a fixture with *setup* and *teardown* that would be useful for these tests (for example,
 for the cart).
 
-> Answer:
+> Answer: Unlike `beforeEach`/`afterEach`, Playwright fixtures (`base.extend()`) are **on-demand** (only initialized when a test requests them in its arguments), **composable** (fixtures can depend on other fixtures), **strongly typed**, and encapsulate **setup and teardown** in the same function around `await use(...)`. In `tests/fixtures.ts:14–26`, our fixture provides `homePage`, `productDetailPage`, `checkoutPage`, and `loginPage` on demand during setup, and after `await use(page)` it executes teardown to clear `window.localStorage` and `window.sessionStorage` (`cart_id`, `cart_quantity`, and JWT tokens) even if the test fails.
 
 **T8. Independence and test data.** Everyone uses the same `customer@…` account and tests run in
 parallel (`fullyParallel: true`). What risk does this create for the cart and the checkout? Why
 should the expected price and the credentials not be *hardcoded* in the test, and where would you
 get the expected price from deterministically?
 
-> Answer:
+> Answer: Sharing `customer@practicesoftwaretesting.com` across parallel workers and concurrent exam runs creates **state collision and account lockout risks**: failed login attempts from another test can trigger HTTP `423 Account locked`, and saved server-side profile/invoice state can mutate concurrently. Credentials must come from `.env` (`process.env.CUSTOMER_EMAIL` / `CUSTOMER_PASSWORD`) to avoid leaking secrets in git and to allow per-worker/per-environment accounts. Expected prices should not be hardcoded in the test because catalog prices can change in the database; in `TC01` (`TC01-search-and-add-to-cart.spec.ts:54`), we read the unit price deterministically from `[data-test="unit-price"]` on the Product Detail page (or from the `GET /products/{id}` API response) and verify the cart matches it.
 
 **T9. API for setup.** How would you use the Toolshop API (Swagger) to make TC02 faster and more
 stable? Which part of the flow must still be validated through the UI?
 
-> Answer:
+> Answer: Using the Toolshop REST API (`https://api.practicesoftwaretesting.com`), `TC02` setup can authenticate via `POST /users/login` (injecting the bearer JWT into `localStorage`) and create/populate the cart via `POST /carts` and `POST /carts/{id}` (injecting `cart_id` into `sessionStorage`), bypassing the UI login and catalog navigation steps that are already covered by dedicated login and `TC01` cart tests. However, because `TC02`'s business objective is `REQ-2 Checkout`, navigating `/checkout` and completing the 4-step checkout wizard (Cart review → Sign-in check → Billing Address → Payment & Order Confirmation `#order-confirmation`) **must still be executed and asserted through the UI**.
 
 **T10. Responsible AI usage.** Name two risks of accepting AI-generated automation code without
 review, and how you detected or mitigated them in this exam.
 
-> Answer:
+> Answer: Two major risks are **(1) outdated DOM/API hallucinations** (generating locators or network waits from older versions of an app) and **(2) masking race conditions with weak selectors or missing synchronization**. In this exam, the AI initially suggested `getByTestId('country').fill('Austria')` and waiting for `GET /products?q=Pliers` based on Toolshop v4; we detected this by inspecting the live Toolshop v5.0 DOM and network traffic, discovering that `[data-test="country"]` is now a `<select>` dropdown, search uses `QUERY /products/search`, Step 3 triggers an async `GET /postcode-lookup`, and `.card.first()` selects an out-of-stock item (`"Combination Pliers"`).
 
 ---
 
 ## Final comments (optional)
 
-`<known limitations, improvements you would make with more time, difficulties you faced>`
+- Both `TC01` (`tests/cart/TC01-search-and-add-to-cart.spec.ts`) and `TC02` (`tests/checkout/TC02-checkout-authenticated-user.spec.ts`) were verified running in parallel (`2 workers`) against live Toolshop v5.0 (`https://practicesoftwaretesting.com`) with zero `waitForTimeout()` calls and zero TypeScript errors (`npm run typecheck`).
+- With additional time in a full production suite, I would add API-driven user registration (`POST /users/register`) in a worker-scoped fixture so each parallel worker uses its own isolated customer account rather than sharing `customer@practicesoftwaretesting.com`.
