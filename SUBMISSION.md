@@ -5,7 +5,7 @@
 | Student | Jorge Rodriguez |
 | Date | 2026-12-03 |
 | Branch | `exam/rodriguez-jorge` |
-| Pull Request | Pending (to be opened during the 09:45–10:00 submission window to `anaelince/toolshop-exam-base`) |
+| Pull Request | https://github.com/anaelince/toolshop-exam-base/pull/1 |
 | AI tool(s) used | Cursor (Claude / Gemini coding assistant) |
 | Guide prompt used | both (Guide Prompt 1 — Specify & Guide Prompt 2 — Automate) |
 
