@@ -83,19 +83,46 @@ List **each** problem separately. Categories: Selector · Synchronization · Ass
 
 | ID | Line(s) | Category | Problem found | Why it can make the test fail (risk) | Severity (High/Medium/Low) |
 |---|---|---|---|---|---|
-| P01 | `<n>` | `<category>` | `<what is wrong>` | `<concrete consequence>` | `<...>` |
-| P02 | | | | | |
-| P03 | | | | | |
-| P04 | | | | | |
-| P05 | | | | | |
-| P06 | | | | | |
-| P07 | | | | | |
-| P08 | | | | | |
+| P01 | `6–24` | Structure/Maintainability | Flat procedural script without `test.describe()`, requirement/TC ID (`TC01`), `test.step()` reporting blocks, Page Object Model (POM) abstraction, or centralized test data. | When Toolshop UI locators or flows change, every spec must be updated manually in multiple places, and HTML failure reports lack step-level context to diagnose which business step failed. | Medium |
+| P02 | `7` | Configuration | Hardcoded absolute URL `await page.goto('https://practicesoftwaretesting.com/')` instead of a relative path (`'/'`) resolved against `baseURL` in `playwright.config.ts` / `.env`, with no post-navigation assertion confirming the page loaded. | Prevents running the suite against staging/local/preview environments via `.env` without editing test code, and if initial page load fails or redirects, failure surfaces only later as a confusing locator timeout. | Medium |
+| P03 | `9` | Selector | Fragile Bootstrap CSS styling class selector `page.locator('input.form-control')` used to locate the search box instead of `getByTestId('search-query')` or `getByPlaceholder('Search')`. | `.form-control` is a generic Bootstrap styling class applied to text inputs across the app; adding any other `.form-control` input on the home page causes a **Playwright strict mode violation** or types into the wrong field. | High |
+| P04 | `10` | Selector | Ambiguous generic Bootstrap class selector `page.locator('button.btn-secondary')` used for the Search button instead of `getByTestId('search-submit')` or `getByRole('button', { name: 'Search' })`. | **Immediate test failure (Strict Mode Violation):** `button.btn-secondary` matches 2 elements in the DOM (`[data-test="filters"]` mobile Filters toggle button and `[data-test="search-submit"]` Search button), crashing the test at line 10. | High |
+| P05 | `12, 16, 20` | Synchronization | Three hardcoded fixed sleeps (`waitForTimeout(3000)`, `waitForTimeout(2000)`, `waitForTimeout(2000)` — 7 seconds total) instead of condition-based UI or network synchronization (`expect(locator).toBeVisible()`, `waitForResponse`). | Under slow network or parallel CI load where the search API (`QUERY /products/search`) or cart API (`POST /carts/{id}`) takes >2–3s, the next action runs against stale DOM and fails flakily; under fast networks, it wastes 7s per test run. | High |
+| P06 | `14` | Selector | Positional, non-deterministic selector `page.locator('.card').first().click()` that clicks the first card without asserting search results updated (`[data-test="search-caption"]`) or selecting a specific in-stock product by name. | **Critical data/stock failure:** Searching `'Pliers'` returns `Combination Pliers` as `.card.first()`, which is **Out of stock** (`[data-test="out-of-stock"]`). Opening it renders `#btn-add-to-cart` as `disabled`, so line 18 (`#btn-add-to-cart.click()`) hangs until the 30s test timeout expires. | High |
+| P07 | `18, 22` | Selector & Configuration | Raw CSS ID selectors `locator('#btn-add-to-cart')` and `locator('#lblCartCount')` used instead of Toolshop's official `data-test` contract (`getByTestId('add-to-cart')`, `getByTestId('cart-quantity')`), and `testIdAttribute: 'data-test'` is not configured in `playwright.config.ts`. | Internal DOM IDs like `#lblCartCount` are implementation details that can be refactored by frontend developers, whereas `data-test` attributes represent the explicit testing contract exposed by Toolshop. | Medium |
+| P08 | `22–23` | Assertion | One-shot, non-retrying value assertion `const cartCount = await page.locator('#lblCartCount').textContent(); expect(cartCount).toBe('1');` instead of a web-first auto-retrying assertion (`await expect(locator).toHaveText('1')`). | `textContent()` evaluates once immediately without waiting for the badge text to update; if the `POST /carts/{id}` response takes longer than the preceding sleep or the element is not yet attached, `expect(cartCount).toBe('1')` fails immediately without retrying. | High |
+| P09 | `22–23` | Coverage | Incomplete functional coverage of `REQ-1`: the script only checks the navbar badge counter (`'1'`) and never opens `/checkout` (the cart view) to validate the **product name**, **quantity**, and **price/total** in the cart. | Produces false positives: the test would pass even if the wrong product was added, if the cart table failed to render, or if the unit/line price calculation in the cart was wrong. | High |
 
 **Result of running the initial script** (`npm run test:legacy`):
 
 ```text
-<paste the output summary here: passed / failed, error message>
+> toolshop-exam-base@1.0.0 test:legacy
+> playwright test tests/legacy
+
+Running 1 test using 1 worker
+
+  x  1 [chromium] › tests\legacy\initial-script.spec.ts:6:1 › User can add a product to cart (14.2s)
+
+  1) [chromium] › tests\legacy\initial-script.spec.ts:6:1 › User can add a product to cart ─────────
+
+    Error: locator.click: Error: strict mode violation: locator('button.btn-secondary') resolved to 2 elements:
+        1) <button type="button" data-test="filters" aria-expanded="false" data-bs-toggle="collapse" data-bs-target="#filters" _ngcontent-ng-c2621549667="" aria-controls="collapseExample" class="btn btn-secondary d-block d-md-none btn-block mb-3">…</button> aka locator('button').filter({ hasText: 'Filters' })
+        2) <button type="submit" data-test="search-submit" class="btn btn-secondary" _ngcontent-ng-c2621549667="">Search </button> aka locator('[data-test="search-submit"]')
+
+    Call log:
+      - waiting for locator('button.btn-secondary')
+
+       8 |
+       9 |   await page.locator('input.form-control').fill('Pliers');
+    > 10 |   await page.locator('button.btn-secondary').click();
+         |                                              ^
+      11 |
+      12 |   await page.waitForTimeout(3000);
+      13 |
+        at C:\Users\jorge.rodriguez\orca\workspaces\toolshop-exam\tests\legacy\initial-script.spec.ts:10:46
+
+  1 failed
+    [chromium] › tests\legacy\initial-script.spec.ts:6:1 › User can add a product to cart ──────────
 ```
 
 ---
