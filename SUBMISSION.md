@@ -135,46 +135,62 @@ One row per problem in table 1.2 (same ID).
 
 | ID | Recommended technical solution | Playwright API / technique | Where it is applied (file:line) |
 |---|---|---|---|
-| P01 | `<how you solve it>` | `<e.g. getByPlaceholder, expect().toBeVisible(), waitForResponse>` | `<tests/cart/TC01-...spec.ts:NN>` |
-| P02 | | | |
-| P03 | | | |
-| P04 | | | |
-| P05 | | | |
-| P06 | | | |
-| P07 | | | |
-| P08 | | | |
+| P01 | Introduce a layered Page Object Model (`BasePage`, `HomePage`, `ProductDetailPage`, `LoginPage`, `CheckoutPage`), custom Playwright fixtures (`tests/fixtures.ts`), centralized typed data (`src/data/toolshop.data.ts`), and structure every spec with `test.describe()` and atomic `test.step()` blocks. | `base.extend<ToolshopFixtures>()`, `test.describe()`, `test.step()`, POM getter/action separation | `src/pages/BasePage.ts:3`, `tests/fixtures.ts:14`, `tests/cart/TC01-search-and-add-to-cart.spec.ts:16`, `tests/checkout/TC02-checkout-authenticated-user.spec.ts:28` |
+| P02 | Replace the hardcoded absolute URL with relative navigation (`pageUrl = '/'`, `pageUrl = '/auth/login'`) resolved via `baseURL` in `playwright.config.ts` / `.env`, and assert page load after every navigation. | `use: { baseURL }`, `page.goto(this.pageUrl)`, `await expect(page).toHaveURL(...)`, `await expect(locator).toBeVisible()` | `playwright.config.ts:21`, `src/pages/BasePage.ts:10`, `tests/cart/TC01-search-and-add-to-cart.spec.ts:25`, `tests/checkout/TC02-checkout-authenticated-user.spec.ts:36` |
+| P03 | Replace fragile `locator('input.form-control')` with the official `data-test` contract locator for the search input. | `page.getByTestId('search-query')` | `src/pages/HomePage.ts:11`, `tests/cart/TC01-search-and-add-to-cart.spec.ts:28` |
+| P04 | Replace ambiguous `locator('button.btn-secondary')` (which caused the strict mode violation against `[data-test="filters"]`) with the unique `data-test` locator for the Search submit button. | `page.getByTestId('search-submit')` | `src/pages/HomePage.ts:15`, `src/pages/HomePage.ts:38` |
+| P05 | Remove all `page.waitForTimeout()` calls and synchronize deterministically on API responses (`QUERY /products/search`, `POST /carts`, `POST /users/login`, `GET /postcode-lookup`, `POST /payment/check`, `POST /invoices`) combined with web-first UI state assertions. | `Promise.all([page.waitForResponse(...), locator.click()])`, `await expect(locator).toBeVisible()`, `await expect(locator).toBeEnabled()` | `src/pages/HomePage.ts:33`, `src/pages/ProductDetailPage.ts:49`, `src/pages/CheckoutPage.ts:95`, `src/pages/CheckoutPage.ts:118`, `src/pages/CheckoutPage.ts:128` |
+| P06 | Replace positional `locator('.card').first()` (which clicked out-of-stock `"Combination Pliers"`) with an exact accessible heading locator selecting the in-stock `"Pliers"` product after asserting `[data-test="search-caption"]` and `[data-test="search_completed"]`. | `page.getByRole('heading', { name: exactName, exact: true })`, `await expect(productDetailPage.addToCartButton).toBeEnabled()` | `src/pages/HomePage.ts:27`, `tests/cart/TC01-search-and-add-to-cart.spec.ts:31`, `tests/cart/TC01-search-and-add-to-cart.spec.ts:51` |
+| P07 | Configure `testIdAttribute: 'data-test'` in `playwright.config.ts` and replace `#btn-add-to-cart` and `#lblCartCount` with `getByTestId('add-to-cart')` and `getByTestId('cart-quantity')`. | `use: { testIdAttribute: 'data-test' }`, `page.getByTestId('add-to-cart')`, `page.getByTestId('cart-quantity')` | `playwright.config.ts:22`, `src/pages/ProductDetailPage.ts:23`, `src/pages/ProductDetailPage.ts:39` |
+| P08 | Replace the non-retrying `expect(await locator.textContent()).toBe('1')` with web-first, auto-retrying Playwright assertions on both the toast alert and the navbar cart badge. | `await expect(productDetailPage.toastAlert).toBeVisible()`, `await expect(productDetailPage.cartQuantityBadge).toHaveText('1')` | `tests/cart/TC01-search-and-add-to-cart.spec.ts:58`, `tests/checkout/TC02-checkout-authenticated-user.spec.ts:61` |
+| P09 | Navigate to `/checkout` via `getByTestId('nav-cart')` in `TC01` and assert the cart's product title (`product-title`), quantity (`product-quantity`), unit price (`product-price`), line price (`line-price`), and cart total (`cart-total`) against the unit price dynamically captured from the Product Detail page (`unit-price`). | `toHaveText()`, `toHaveValue()`, dynamic oracle capture via `productDetailPage.readUnitPriceText()` | `tests/cart/TC01-search-and-add-to-cart.spec.ts:54`, `tests/cart/TC01-search-and-add-to-cart.spec.ts:69` |
 
 **Design decisions** (folder structure, Page Objects, fixtures, data and credential handling):
 
-- `<decision and justification>`
-- `<decision and justification>`
+- **Layered Folder Architecture (`src/config/`, `src/data/`, `src/pages/`, `tests/`):** Separated environment configuration (`src/config/env.ts`), static/transactional test data (`src/data/toolshop.data.ts`), Page Objects (`src/pages/`), dependency-injection fixtures (`tests/fixtures.ts`), and test specifications (`tests/cart/`, `tests/checkout/`).
+- **Strict Page Object Model (`BasePage` + Domain Page Objects without assertions):** Each Page Object (`HomePage`, `ProductDetailPage`, `LoginPage`, `CheckoutPage`) extends `BasePage`, exposes UI elements strictly as `Locator` getters (`get searchInput(): Locator`), and encapsulates multi-action interactions with network synchronization (`searchForProduct`, `addToCart`, `fillBillingAddress`, `selectPaymentMethodAndCheck`, `confirmOrder`). Zero `expect()` calls exist inside Page Objects so test assertions remain explicit inside `test.step()` blocks in the specs.
+- **Custom Fixtures with Guaranteed Storage Teardown (`tests/fixtures.ts`):** Extended Playwright's `base` test to inject `homePage`, `productDetailPage`, `checkoutPage`, and `loginPage`, and wrapped `page` with an automatic post-test teardown that clears `window.localStorage` and `window.sessionStorage` (`cart_id`, `cart_quantity`, JWT token) so tests remain hermetic and independent.
+- **Fail-Fast Environment & Credential Management (`src/config/env.ts`):** Credentials (`CUSTOMER_EMAIL`, `CUSTOMER_PASSWORD`) and URLs (`BASE_URL`, `API_URL`) are loaded from `.env` / `process.env` through typed getters that throw a descriptive error if a required secret is missing, ensuring zero credentials are hardcoded in source files.
+- **Dynamic Price Oracle (`TC01`):** Instead of hardcoding `$12.01` in the spec (which would break if catalog pricing changes in the backend database), `TC01` asserts that `[data-test="unit-price"]` on the Product Detail page matches `/^\d+\.\d{2}$/`, reads its value (`12.01`), formats `$12.01`, and verifies that `[data-test="product-price"]`, `[data-test="line-price"]`, and `[data-test="cart-total"]` in `/checkout` all match that exact price.
 
 ### 2.2 Functional implementation (35%)
 
 | TC | Spec file | Status |
 |---|---|---|
-| TC01 | `tests/cart/TC01-search-and-add-to-cart.spec.ts` | `<passes / fails>` |
-| TC02 | `tests/checkout/TC02-checkout-authenticated-user.spec.ts` | `<passes / fails>` |
+| TC01 | `tests/cart/TC01-search-and-add-to-cart.spec.ts` | `passes` |
+| TC02 | `tests/checkout/TC02-checkout-authenticated-user.spec.ts` | `passes` |
 
 **Implementation checklist** (mark with `x`):
 
-- [ ] No `waitForTimeout` in my code
-- [ ] `getByTestId` / `getByRole` / `getByLabel` / `getByPlaceholder` locators (CSS only when justified with a comment)
-- [ ] Web-first assertions (`await expect(locator)...`) — no `expect(await ...textContent())`
-- [ ] TC01 validates **product, quantity and price** in the cart
-- [ ] TC02 reaches the **order confirmation** and validates it
-- [ ] After every navigation I assert that the page loaded
-- [ ] Credentials read from `.env` / `process.env`, not written in code
-- [ ] Tests are independent (each one can run on its own)
-- [ ] `npm run typecheck` with no errors
+- [x] No `waitForTimeout` in my code
+- [x] `getByTestId` / `getByRole` / `getByLabel` / `getByPlaceholder` locators (CSS only when justified with a comment)
+- [x] Web-first assertions (`await expect(locator)...`) — no `expect(await ...textContent())`
+- [x] TC01 validates **product, quantity and price** in the cart
+- [x] TC02 reaches the **order confirmation** and validates it
+- [x] After every navigation I assert that the page loaded
+- [x] Credentials read from `.env` / `process.env`, not written in code
+- [x] Tests are independent (each one can run on its own)
+- [x] `npm run typecheck` with no errors
 
 **Execution evidence** (`npx playwright test tests/cart tests/checkout`):
 
 ```text
-<paste the full command output here — it must show the tests passing>
+> toolshop-exam-base@1.0.0 typecheck
+> tsc --noEmit
+
+◇ injected env (4) from .env
+
+Running 2 tests using 2 workers
+
+◇ injected env (0) from .env
+◇ injected env (0) from .env
+  ok 2 [chromium] › tests\cart\TC01-search-and-add-to-cart.spec.ts:17:3 › Cart › TC01 - user can search a product and add it to the cart (6.4s)
+  ok 1 [chromium] › tests\checkout\TC02-checkout-authenticated-user.spec.ts:29:3 › Checkout › TC02 - authenticated user can complete the checkout (11.0s)
+
+  2 passed (12.0s)
 ```
 
-HTML report: screenshot in `evidence/report.png` — [ ] included
+HTML report: screenshot in `evidence/report.png` — [x] included
 
 ### AI usage — manual adjustments
 
@@ -182,10 +198,9 @@ In addition to the `// AI-ADJUSTMENT:` comment in each spec, summarize here:
 
 | # | What the AI suggested | What was wrong / why it did not work | What you adjusted manually |
 |---|---|---|---|
-| 1 | `<...>` | `<...>` | `<...>` |
-| 2 | | | |
-
-<!-- If you did not use AI, write: "No AI was used." -->
+| 1 | Synchronizing catalog search with `page.waitForResponse(r => r.url().includes('/products') && r.url().includes('q=Pliers'))` and filtering cards with `getByTestId('product-name').filter({ hasText: /^Pliers$/ })`. | Toolshop v5.0 sends an HTTP `QUERY /products/search` request rather than `GET /products?q=...`, causing `waitForResponse` to time out. Additionally, Angular renders surrounding whitespace inside `<h5 data-test="product-name"> Pliers </h5>`, so `/^Pliers$/` failed to match, while `.first()` matched `"Combination Pliers"` which is **Out of stock**. | Updated `HomePage.searchForProduct()` to wait for `response.url().includes('/products/search')` with status `200`, and used `page.getByRole('heading', { name: 'Pliers', exact: true })` (which trims accessible names) to deterministically open the in-stock `"Pliers"` product. |
+| 2 | Filling Checkout Step 3 (Billing Address) using `getByTestId('country').fill('Austria')` and `getByTestId('postcode').fill('1010')` based on older Toolshop v4 examples. | In Toolshop v5.0, `[data-test="country"]` is a `<select>` dropdown (`fill()` throws an error on `<select>`), the postcode test ID is `postal_code`, a new required `[data-test="house_number"]` field exists, and filling `country` + `postal_code` + `house_number` triggers an async `GET /postcode-lookup` call that overwrites `street`, `city`, and `state`. | Updated `CheckoutPage.fillBillingAddress()` to use `countrySelect.selectOption('AT')`, fill `postal_code` and `house_number`, await the `/postcode-lookup` response, and then populate `street`, `city`, and `state` so `[data-test="proceed-3"]` becomes enabled reliably. |
+| 3 | Clicking `[data-test="finish"]` once on Step 4 (Payment) and asserting `getByTestId('order-confirmation')`. | In Toolshop v5.0, Step 4 requires two clicks on `[data-test="finish"]`: the first click (`"Check payment"`) calls `POST /payment/check` and displays `[data-test="payment-success-message"]` (`"Payment was successful"`), changing the button text to `"Confirm"`. The second click calls `POST /invoices` and renders `<div id="order-confirmation">` (which has no `data-test` attribute). | Split Step 4 into `selectPaymentMethodAndCheck()` (waiting for `/payment/check` and asserting `payment-success-message`) followed by `confirmOrder()` (waiting for `POST /invoices` and asserting `#order-confirmation` with a `// locator:` justification comment). |
 
 ---
 
