@@ -2,12 +2,12 @@
 
 | Field | Value |
 |---|---|
-| Student | `<full name>` |
-| Date | `<YYYY-MM-DD>` |
-| Branch | `exam/<lastname>-<firstname>` |
-| Pull Request | `<URL of the PR to anaelince/toolshop-exam-base>` |
-| AI tool(s) used | `<none / Claude / Copilot / ChatGPT / Kiro …>` |
-| Guide prompt used | `<none / Guide Prompt 1 / Guide Prompt 2 / both>` |
+| Student | Jorge Rodriguez |
+| Date | 2026-12-03 |
+| Branch | `exam/rodriguez-jorge` |
+| Pull Request | Pending (to be opened during the 09:45–10:00 submission window to `anaelince/toolshop-exam-base`) |
+| AI tool(s) used | Cursor (Claude / Gemini coding assistant) |
+| Guide prompt used | both (Guide Prompt 1 — Specify & Guide Prompt 2 — Automate) |
 
 > Complete **every** section. Delete the `<...>` placeholder text.
 > Anything not in this file or in the repository is not graded.
@@ -20,41 +20,62 @@
 
 At least 2 TCs: one per requirement. Copy the block for each TC.
 
-#### TC01 — `<title>`
+#### TC01 — Search for an in-stock product, add it to the cart, and verify cart product, quantity, and price
 
 | Field | Content |
 |---|---|
 | Requirement | `REQ-1 Search and cart` |
-| Objective | `<what behavior this TC validates and why it matters>` |
-| Type | `<positive / negative / edge>` |
-| Preconditions | `<required state before starting: user, empty cart, existing product…>` |
-| Test data | `<product, quantity, expected price and where that value comes from>` |
-| Postconditions | `<state the system is left in / cleanup needed>` |
+| Objective | Verify that a user can search the catalog by keyword (`Pliers`), open an in-stock matching product from the filtered results, add 1 unit to the shopping cart, and confirm that the cart (`/checkout`) displays the exact product title, selected quantity, unit price, line total, and cart total matching the product detail page. |
+| Type | Positive (End-to-End functional validation) |
+| Preconditions | 1. Clean browser context with empty cart (`sessionStorage` has no `cart_id` / `cart_quantity`).<br>2. Toolshop web application (`BASE_URL`) and API (`API_URL`) are reachable.<br>3. Catalog contains the in-stock product `Pliers` (`out_of_stock: false`, observed unit price `$12.01` on 2026-12-03). |
+| Test data | - **Search query (Reference data):** `Pliers`<br>- **Target product name (Reference data):** `Pliers` (explicitly selected over `Combination Pliers`, which is out of stock)<br>- **Quantity (Transactional input):** `1` (default unit quantity on product detail page)<br>- **Expected unit price (Dynamic oracle):** Read deterministically from `[data-test="unit-price"]` on the Product Detail page before adding to cart (`12.01` → formatted as `$12.01` in cart). |
+| Postconditions | Cart contains 1 unit of `Pliers` in the isolated browser context; context and `sessionStorage`/`localStorage` are cleared after test execution so no state leaks to other tests. |
 
 | # | Step (one action) | Expected result (exact and verifiable) |
 |---|---|---|
-| 1 | `<action>` | `<result>` |
-| 2 | `<action>` | `<result>` |
-| 3 | `<action>` | `<result>` |
+| 1 | Navigate to the Toolshop home page (`/`). | The home page loads with URL matching `/` and the search input (`[data-test="search-query"]`) is visible. |
+| 2 | Enter `Pliers` in the search input (`[data-test="search-query"]`) and click the Search button (`[data-test="search-submit"]`). | Search results update: the search caption (`[data-test="search-caption"]`) is visible and contains `Searched for: Pliers`, and the product card heading for `Pliers` is visible inside `[data-test="search_completed"]`. |
+| 3 | Click the product card with exact heading `Pliers`. | Browser navigates to `/product/{id}`, the product detail heading (`[data-test="product-name"]`) displays `Pliers`, the unit price (`[data-test="unit-price"]`) displays a valid positive price (`12.01`), the quantity input (`[data-test="quantity"]`) has value `1`, and the Add to cart button (`[data-test="add-to-cart"]`) is visible and enabled. |
+| 4 | Click the `Add to cart` button (`[data-test="add-to-cart"]`). | A toast alert (`role="alert"`) appears with text `Product added to shopping cart.` and the navbar cart badge (`[data-test="cart-quantity"]`) is visible with text `1`. |
+| 5 | Click the navbar cart link (`[data-test="nav-cart"]`). | Browser navigates to `/checkout` (Step 1 — Cart) and the cart table displays: product title (`[data-test="product-title"]`) equal to `Pliers`, quantity input (`[data-test="product-quantity"]`) with value `1`, unit price (`[data-test="product-price"]`) equal to `$12.01` (matching the captured detail page price), line price (`[data-test="line-price"]`) equal to `$12.01`, and cart total (`[data-test="cart-total"]`) equal to `$12.01`. |
 
-#### TC02 — `<title>`
+#### TC02 — Complete end-to-end checkout flow as an authenticated user to order confirmation
 
 | Field | Content |
 |---|---|
 | Requirement | `REQ-2 Checkout` |
-| Objective | `<...>` |
-| Type | `<...>` |
-| Preconditions | `<...>` |
-| Test data | `<address, payment method, product…>` |
-| Postconditions | `<...>` |
+| Objective | Verify that an authenticated customer can add an in-stock product to the cart and complete all 4 steps of the checkout wizard (Cart review → Sign-in verification → Billing Address with postcode lookup → Payment verification and confirmation) until receiving a valid order confirmation with an invoice number. |
+| Type | Positive (End-to-End critical business flow) |
+| Preconditions | 1. Clean browser context (`localStorage` and `sessionStorage` cleared).<br>2. Valid customer credentials configured in environment variables (`CUSTOMER_EMAIL` and `CUSTOMER_PASSWORD` in `.env`, never hardcoded in source code).<br>3. In-stock product `Pliers` is available in the catalog. |
+| Test data | - **Credentials (Secret / Environment data):** `process.env.CUSTOMER_EMAIL` / `process.env.CUSTOMER_PASSWORD`<br>- **Product (Reference data):** `Pliers` (quantity `1`)<br>- **Billing Address (Transactional data):** Country `AT` (`Austria`), Postal code `1010`, House number `98`, Street `Test street`, City `Vienna`, State `Vienna`<br>- **Payment method (Reference data):** `cash-on-delivery` (`Cash on Delivery`) |
+| Postconditions | Order is submitted and assigned an invoice number matching `INV-\d+`; cart badge (`[data-test="nav-cart"]`) is cleared from the navbar; browser session is isolated and cleaned up after execution. |
 
 | # | Step (one action) | Expected result (exact and verifiable) |
 |---|---|---|
-| 1 | `<action>` | `<result>` |
-| 2 | `<action>` | `<result>` |
-| 3 | `<action>` | `<result>` |
+| 1 | Navigate to `/auth/login`, fill `CUSTOMER_EMAIL` into `[data-test="email"]` and `CUSTOMER_PASSWORD` into `[data-test="password"]`, and click `[data-test="login-submit"]`. | Browser redirects to `/account`, the page heading (`[data-test="page-title"]`) displays `My account`, and the authenticated user menu (`[data-test="nav-menu"]`) is visible in the navigation bar. |
+| 2 | Navigate to `/`, select the in-stock product `Pliers`, and click `Add to cart` (`[data-test="add-to-cart"]`). | Toast notification `Product added to shopping cart.` is visible and the navbar cart quantity badge (`[data-test="cart-quantity"]`) displays `1`. |
+| 3 | Click the navbar cart link (`[data-test="nav-cart"]`) to open `/checkout` (Step 1 — Cart). | Browser navigates to `/checkout`, the cart item row displays `Pliers` (`[data-test="product-title"]`), and the Step 1 button (`[data-test="proceed-1"]`) is visible and enabled. |
+| 4 | Click `Proceed to checkout` (`[data-test="proceed-1"]`) to advance to Step 2 (Sign In). | Step 2 of the wizard displays the authenticated session confirmation message (`you are already logged in`) and the Step 2 button (`[data-test="proceed-2"]`) is visible and enabled. |
+| 5 | Click `Proceed to checkout` (`[data-test="proceed-2"]`) to advance to Step 3 (Billing Address). | Step 3 Billing Address form fields (`[data-test="country"]`, `[data-test="postal_code"]`, `[data-test="house_number"]`, `[data-test="street"]`, `[data-test="city"]`, `[data-test="state"]`) are visible. |
+| 6 | Select country `AT` (`Austria`), fill postal code `1010`, house number `98`, street `Test street`, city `Vienna`, and state `Vienna`, then click `Proceed to checkout` (`[data-test="proceed-3"]`). | The Step 3 `Proceed to checkout` button (`[data-test="proceed-3"]`) becomes enabled once all required address fields are populated, and clicking it advances the wizard to Step 4 (Payment) where `[data-test="payment-method"]` is visible. |
+| 7 | Select `cash-on-delivery` (`Cash on Delivery`) in `[data-test="payment-method"]` and click `Check payment` (`[data-test="finish"]`). | Payment verification succeeds: `[data-test="payment-success-message"]` is visible with text `Payment was successful`, and the `[data-test="finish"]` button label updates to `Confirm`. |
+| 8 | Click `Confirm` (`[data-test="finish"]`) to place the order. | The order confirmation banner (`#order-confirmation`) is visible and displays text matching `Thanks for your order! Your invoice number is INV-\d+.`. |
 
-<!-- Optional TC03+: negative or edge cases (e.g. quantity > 1, search with no results). -->
+#### TC03 — Search for an out-of-stock product ("Combination Pliers") and verify it cannot be added to the cart (Edge / Negative Case)
+
+| Field | Content |
+|---|---|
+| Requirement | `REQ-1 Search and cart` (Negative / Edge boundary on stock availability) |
+| Objective | Verify that when a user searches for `Pliers` and opens an out-of-stock product (`Combination Pliers`), the UI displays an `Out of stock` indicator and disables the `Add to cart` button so unavailable inventory cannot be added to the cart. |
+| Type | Negative / Edge |
+| Preconditions | 1. Clean browser context with empty cart.<br>2. Product `Combination Pliers` exists in catalog with `out_of_stock: true` (observed on 2026-12-03). |
+| Test data | - **Search query:** `Pliers`<br>- **Out-of-stock product name:** `Combination Pliers` |
+| Postconditions | Cart remains empty (`[data-test="nav-cart"]` is not visible in navbar). |
+
+| # | Step (one action) | Expected result (exact and verifiable) |
+|---|---|---|
+| 1 | Navigate to `/` and search for `Pliers` using `[data-test="search-query"]` and `[data-test="search-submit"]`. | Search results display the card for `Combination Pliers` containing the `[data-test="out-of-stock"]` badge (`Out of stock`). |
+| 2 | Click the `Combination Pliers` product card. | Product detail page opens (`/product/{id}`), `[data-test="out-of-stock"]` is visible with text `Out of stock`, `[data-test="quantity"]` is disabled, and `[data-test="add-to-cart"]` is disabled (`toBeDisabled()`). |
 
 ### 1.2 Initial script audit (25%)
 
